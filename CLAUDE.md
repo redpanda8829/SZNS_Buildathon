@@ -19,7 +19,7 @@ three changes aloud.
 - Single Streamlit app — no separate backend/frontend processes, no HTTP
   API, no tunnel. `app.py` is both the UI and the server.
 - LLM: Google Gemini API (free tier, via Google AI Studio) using the
-  official `google-genai` Python SDK (model: `gemini-2.0-flash`) — not
+  official `google-genai` Python SDK (model: `gemini-3.6-flash`) — not
   Vertex AI, no GCP project/billing required
 - Diffing: custom paragraph-level structural diff in Python (`src/diffing.py`),
   then Gemini for plain-language rewrite + impact ranking per changed chunk

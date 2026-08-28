@@ -10,7 +10,7 @@ import streamlit as st
 from .models import Change, DiffChunk
 
 VALID_ROLES = {"tenant", "landlord"}
-MODEL = "gemini-2.0-flash"
+MODEL = "gemini-3.6-flash"
 
 _SYSTEM_PROMPT = """You are a plain-language policy analyst. You help \
 non-lawyers understand what changed between two versions of a policy \
