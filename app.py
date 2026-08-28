@@ -16,7 +16,13 @@ from src.llm import rank_and_explain
 
 st.set_page_config(page_title="Plain-Language Policy Diff", layout="centered")
 
-st.title("Plain-Language Policy Diff")
+st.markdown(
+    "<div style='height:6px;border-radius:4px;margin-bottom:1.2rem;"
+    "background:linear-gradient(90deg,#0b5e57,#14a098,#3ecf8e);'></div>",
+    unsafe_allow_html=True,
+)
+
+st.title("How has your lease changed?")
 st.write(
     "Upload an older and a newer version of a policy document and get a "
     "ranked, plain-English breakdown of what changed and how it affects you."
@@ -96,32 +102,50 @@ if st.session_state.changes:
     top_ids = {c.id for c in changes[:3]}
 
     rank_colors = {
-        5: "#d32f2f",
-        4: "#f57c00",
-        3: "#fbc02d",
-        2: "#689f38",
-        1: "#9e9e9e",
+        5: "#0b5e57",
+        4: "#147a70",
+        3: "#1f9d8f",
+        2: "#4fb8a8",
+        1: "#a8ddd2",
+    }
+    rank_text_colors = {5: "white", 4: "white", 3: "white", 2: "#0b3d3a", 1: "#0b3d3a"}
+
+    role_colors = {
+        "tenant": "#14a098",
+        "landlord": "#2f6fae",
     }
 
     for change in changes:
         is_top = change.id in top_ids
-        rank_color = rank_colors.get(change.rank, "#9e9e9e")
+        rank_color = rank_colors.get(change.rank, "#a8ddd2")
+        rank_text_color = rank_text_colors.get(change.rank, "#0b3d3a")
+        role_color = role_colors.get(change.affected_role, "#14a098")
 
         with st.container(border=True):
             if is_top:
-                st.markdown("**Top change**")
+                st.markdown(
+                    "<span style='background-color:#3ecf8e;color:#06332c;"
+                    "padding:2px 10px;border-radius:12px;font-weight:bold;"
+                    "font-size:0.8rem;'>★ Top change</span>",
+                    unsafe_allow_html=True,
+                )
             st.markdown(f"### {change.plain_language}")
 
             badge_col1, badge_col2 = st.columns([1, 3])
             with badge_col1:
                 st.markdown(
                     f"<span style='background-color:{rank_color};"
-                    f"color:white;padding:2px 10px;border-radius:12px;"
+                    f"color:{rank_text_color};padding:2px 10px;border-radius:12px;"
                     f"font-weight:bold;'>Rank {change.rank}/5</span>",
                     unsafe_allow_html=True,
                 )
             with badge_col2:
-                st.markdown(f"Affects: **{change.affected_role.capitalize()}**")
+                st.markdown(
+                    f"Affects: <span style='background-color:{role_color};"
+                    f"color:white;padding:2px 10px;border-radius:12px;"
+                    f"font-weight:bold;'>{change.affected_role.capitalize()}</span>",
+                    unsafe_allow_html=True,
+                )
 
             with st.expander("Show original text"):
                 st.text(change.original_text)
