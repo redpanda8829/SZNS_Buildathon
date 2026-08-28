@@ -1,6 +1,7 @@
 """Gemini-powered plain-language rewrite + impact ranking of diff chunks."""
 
 import json
+import time
 
 from google import genai
 from google.genai import errors as gerrors
@@ -10,7 +11,17 @@ import streamlit as st
 from .models import Change, DiffChunk
 
 VALID_ROLES = {"tenant", "landlord"}
-MODEL = "gemini-3.6-flash"
+
+# Tried in order. If one is retired (404) or persistently overloaded
+# (503 after a retry), fall through to the next rather than failing the
+# whole request — Gemini model ids get deprecated/renamed periodically,
+# and free-tier models occasionally see demand spikes.
+MODEL_CANDIDATES = [
+    "gemini-3.6-flash",
+    "gemini-3.5-flash",
+    "gemini-2.5-flash",
+    "gemini-2.0-flash",
+]
 
 _SYSTEM_PROMPT = """You are a plain-language policy analyst. You help \
 non-lawyers understand what changed between two versions of a policy \
@@ -131,6 +142,57 @@ def _parse_response(text: str, expected_len: int) -> list[dict]:
     return data
 
 
+def _generate_with_fallback(client: "genai.Client", prompt: str):
+    """Try each model in MODEL_CANDIDATES in order.
+
+    - Auth failures (401/403) abort immediately — every model would fail
+      the same way, so there's no point burning through the list.
+    - A 503 (overloaded) gets one short retry on the same model, since
+      that's usually a transient demand spike; if it's still down, or if
+      the model 404s (retired) or hits a 429, move to the next candidate.
+    - If every candidate fails, raise RuntimeError summarizing the last
+      error and which models were tried.
+    """
+    last_error: Exception | None = None
+
+    for model_name in MODEL_CANDIDATES:
+        for attempt in range(2):
+            try:
+                return client.models.generate_content(
+                    model=model_name,
+                    contents=prompt,
+                    config=gtypes.GenerateContentConfig(
+                        system_instruction=_SYSTEM_PROMPT,
+                        response_mime_type="application/json",
+                    ),
+                )
+            except gerrors.ClientError as e:
+                if e.code in (401, 403):
+                    raise RuntimeError(
+                        f"Gemini API authentication failed: {e}"
+                    ) from e
+                last_error = e
+                break  # 404/429/etc: no point retrying this model
+            except gerrors.ServerError as e:
+                last_error = e
+                if attempt == 0:
+                    time.sleep(1.5)
+                    continue  # one retry on the same model
+                break  # still down after retry: try the next model
+            except gerrors.APIError as e:
+                last_error = e
+                break
+            except Exception as e:
+                last_error = e
+                break
+
+    tried = ", ".join(MODEL_CANDIDATES)
+    raise RuntimeError(
+        f"Gemini API request failed on every available model ({tried}). "
+        f"Last error: {last_error}"
+    ) from last_error
+
+
 def rank_and_explain(chunks: list[DiffChunk], role: str) -> list[Change]:
     """Send all chunks to Gemini in one call for plain-language rewrite,
     affected-role tagging, and impact ranking.
@@ -153,27 +215,7 @@ def rank_and_explain(chunks: list[DiffChunk], role: str) -> list[Change]:
 
     prompt = _build_prompt(chunks, role)
 
-    try:
-        response = client.models.generate_content(
-            model=MODEL,
-            contents=prompt,
-            config=gtypes.GenerateContentConfig(
-                system_instruction=_SYSTEM_PROMPT,
-                response_mime_type="application/json",
-            ),
-        )
-    except gerrors.ClientError as e:
-        if e.code in (401, 403):
-            raise RuntimeError(f"Gemini API authentication failed: {e}") from e
-        if e.code == 429:
-            raise RuntimeError(f"Gemini API rate limit/quota exceeded: {e}") from e
-        raise RuntimeError(f"Gemini API request failed: {e}") from e
-    except gerrors.ServerError as e:
-        raise RuntimeError(f"Gemini API server error: {e}") from e
-    except gerrors.APIError as e:
-        raise RuntimeError(f"Gemini API request failed: {e}") from e
-    except Exception as e:
-        raise RuntimeError(f"Unexpected error calling the Gemini API: {e}") from e
+    response = _generate_with_fallback(client, prompt)
 
     try:
         response_text = response.text

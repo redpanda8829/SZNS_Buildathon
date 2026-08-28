@@ -19,8 +19,11 @@ three changes aloud.
 - Single Streamlit app — no separate backend/frontend processes, no HTTP
   API, no tunnel. `app.py` is both the UI and the server.
 - LLM: Google Gemini API (free tier, via Google AI Studio) using the
-  official `google-genai` Python SDK (model: `gemini-3.6-flash`) — not
-  Vertex AI, no GCP project/billing required
+  official `google-genai` Python SDK — not Vertex AI, no GCP
+  project/billing required. Tries a fallback chain of model ids
+  (`MODEL_CANDIDATES` in `src/llm.py`, currently headed by
+  `gemini-3.6-flash`) rather than hardcoding one, so a retired model id
+  or a transient overload (503) doesn't break the whole demo
 - Diffing: custom paragraph-level structural diff in Python (`src/diffing.py`),
   then Gemini for plain-language rewrite + impact ranking per changed chunk
 - Text extraction: `pypdf` for PDF, plain `.txt` supported; DOCX out of scope for MVP
