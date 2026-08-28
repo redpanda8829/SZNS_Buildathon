@@ -1,14 +1,16 @@
-"""Claude-powered plain-language rewrite + impact ranking of diff chunks."""
+"""Gemini-powered plain-language rewrite + impact ranking of diff chunks."""
 
 import json
 
-import anthropic
+from google import genai
+from google.genai import errors as gerrors
+from google.genai import types as gtypes
 import streamlit as st
 
 from .models import Change, DiffChunk
 
 VALID_ROLES = {"tenant", "landlord"}
-MODEL = "claude-sonnet-5"
+MODEL = "gemini-2.0-flash"
 
 _SYSTEM_PROMPT = """You are a plain-language policy analyst. You help \
 non-lawyers understand what changed between two versions of a policy \
@@ -59,16 +61,16 @@ def _build_prompt(chunks: list[DiffChunk], role: str) -> str:
 
 def _get_api_key():
     try:
-        api_key = st.secrets["ANTHROPIC_API_KEY"]
+        api_key = st.secrets["GEMINI_API_KEY"]
     except Exception as e:
         raise RuntimeError(
-            "ANTHROPIC_API_KEY not found in .streamlit/secrets.toml — "
+            "GEMINI_API_KEY not found in .streamlit/secrets.toml — "
             "see .streamlit/secrets.toml.example"
         ) from e
 
     if not api_key:
         raise RuntimeError(
-            "ANTHROPIC_API_KEY not found in .streamlit/secrets.toml — "
+            "GEMINI_API_KEY not found in .streamlit/secrets.toml — "
             "see .streamlit/secrets.toml.example"
         )
 
@@ -78,7 +80,7 @@ def _get_api_key():
 def _parse_response(text: str, expected_len: int) -> list[dict]:
     text = text.strip()
 
-    # Strip markdown code fences if Claude wrapped the JSON despite
+    # Strip markdown code fences if Gemini wrapped the JSON despite
     # instructions not to.
     if text.startswith("```"):
         lines = text.split("\n")
@@ -95,7 +97,7 @@ def _parse_response(text: str, expected_len: int) -> list[dict]:
         end = text.rfind("]")
         if start == -1 or end == -1 or end < start:
             raise RuntimeError(
-                "Could not parse Claude's response as JSON (no JSON array "
+                "Could not parse Gemini's response as JSON (no JSON array "
                 f"found). Raw response: {text[:500]!r}"
             )
         snippet = text[start : end + 1]
@@ -103,26 +105,26 @@ def _parse_response(text: str, expected_len: int) -> list[dict]:
             data = json.loads(snippet)
         except json.JSONDecodeError as e:
             raise RuntimeError(
-                f"Could not parse Claude's response as JSON: {e}. "
+                f"Could not parse Gemini's response as JSON: {e}. "
                 f"Raw response: {text[:500]!r}"
             ) from e
 
     if not isinstance(data, list):
         raise RuntimeError(
-            f"Expected a JSON array from Claude, got {type(data).__name__}. "
+            f"Expected a JSON array from Gemini, got {type(data).__name__}. "
             f"Raw response: {text[:500]!r}"
         )
 
     if len(data) != expected_len:
         raise RuntimeError(
-            f"Expected {expected_len} items in Claude's JSON response, "
+            f"Expected {expected_len} items in Gemini's JSON response, "
             f"got {len(data)}."
         )
 
     for i, item in enumerate(data):
         if not isinstance(item, dict):
             raise RuntimeError(
-                f"Expected item {i} in Claude's JSON response to be an "
+                f"Expected item {i} in Gemini's JSON response to be an "
                 f"object, got {type(item).__name__}."
             )
 
@@ -130,13 +132,13 @@ def _parse_response(text: str, expected_len: int) -> list[dict]:
 
 
 def rank_and_explain(chunks: list[DiffChunk], role: str) -> list[Change]:
-    """Send all chunks to Claude in one call for plain-language rewrite,
+    """Send all chunks to Gemini in one call for plain-language rewrite,
     affected-role tagging, and impact ranking.
 
     Raises:
         ValueError: if role is not "tenant" or "landlord".
-        RuntimeError: if the API key is missing, the Anthropic API call
-            fails, or Claude's response can't be parsed into the expected
+        RuntimeError: if the API key is missing, the Gemini API call
+            fails, or Gemini's response can't be parsed into the expected
             shape.
     """
     if role not in VALID_ROLES:
@@ -147,31 +149,41 @@ def rank_and_explain(chunks: list[DiffChunk], role: str) -> list[Change]:
 
     api_key = _get_api_key()
 
-    client = anthropic.Anthropic(api_key=api_key)
+    client = genai.Client(api_key=api_key)
 
     prompt = _build_prompt(chunks, role)
 
     try:
-        response = client.messages.create(
+        response = client.models.generate_content(
             model=MODEL,
-            max_tokens=4096,
-            system=_SYSTEM_PROMPT,
-            messages=[{"role": "user", "content": prompt}],
+            contents=prompt,
+            config=gtypes.GenerateContentConfig(
+                system_instruction=_SYSTEM_PROMPT,
+                response_mime_type="application/json",
+            ),
         )
-    except anthropic.AuthenticationError as e:
-        raise RuntimeError(f"Anthropic API authentication failed: {e}") from e
-    except anthropic.RateLimitError as e:
-        raise RuntimeError(f"Anthropic API rate limit exceeded: {e}") from e
-    except anthropic.APIConnectionError as e:
-        raise RuntimeError(f"Could not connect to the Anthropic API: {e}") from e
-    except anthropic.APIStatusError as e:
-        raise RuntimeError(f"Anthropic API request failed: {e}") from e
+    except gerrors.ClientError as e:
+        if e.code in (401, 403):
+            raise RuntimeError(f"Gemini API authentication failed: {e}") from e
+        if e.code == 429:
+            raise RuntimeError(f"Gemini API rate limit/quota exceeded: {e}") from e
+        raise RuntimeError(f"Gemini API request failed: {e}") from e
+    except gerrors.ServerError as e:
+        raise RuntimeError(f"Gemini API server error: {e}") from e
+    except gerrors.APIError as e:
+        raise RuntimeError(f"Gemini API request failed: {e}") from e
     except Exception as e:
-        raise RuntimeError(f"Unexpected error calling the Anthropic API: {e}") from e
+        raise RuntimeError(f"Unexpected error calling the Gemini API: {e}") from e
 
-    response_text = "".join(
-        block.text for block in response.content if getattr(block, "type", None) == "text"
-    )
+    try:
+        response_text = response.text
+    except Exception as e:
+        raise RuntimeError(
+            f"Gemini returned no usable text response: {e}"
+        ) from e
+
+    if not response_text:
+        raise RuntimeError("Gemini returned an empty response.")
 
     parsed = _parse_response(response_text, len(chunks))
 

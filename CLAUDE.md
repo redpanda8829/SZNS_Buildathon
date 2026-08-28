@@ -18,10 +18,11 @@ three changes aloud.
 ## Stack
 - Single Streamlit app — no separate backend/frontend processes, no HTTP
   API, no tunnel. `app.py` is both the UI and the server.
-- LLM: Anthropic API via the official `anthropic` Python SDK
-  (model: `claude-sonnet-5`) — no GCP/Vertex
+- LLM: Google Gemini API (free tier, via Google AI Studio) using the
+  official `google-genai` Python SDK (model: `gemini-2.0-flash`) — not
+  Vertex AI, no GCP project/billing required
 - Diffing: custom paragraph-level structural diff in Python (`src/diffing.py`),
-  then Claude for plain-language rewrite + impact ranking per changed chunk
+  then Gemini for plain-language rewrite + impact ranking per changed chunk
 - Text extraction: `pypdf` for PDF, plain `.txt` supported; DOCX out of scope for MVP
 - State: Streamlit `st.session_state` only — no database. Everything lives
   for the duration of the browser session; nothing needs to persist across restarts.
@@ -37,9 +38,9 @@ policy-diff/
 │   ├── models.py                  # dataclasses: DiffChunk, Change
 │   ├── extraction.py              # extract_text(uploaded_file) -> str, dispatch by extension
 │   ├── diffing.py                 # structural_diff(old_text, new_text) -> list[DiffChunk]
-│   └── llm.py                     # Anthropic client: rank_and_explain(chunks, role) -> list[Change]
+│   └── llm.py                     # Gemini client: rank_and_explain(chunks, role) -> list[Change]
 └── .streamlit/
-    └── secrets.toml.example       # placeholder: ANTHROPIC_API_KEY = "sk-..."
+    └── secrets.toml.example       # placeholder: GEMINI_API_KEY = "AIza..."
 ```
 
 ## Module contract
@@ -82,10 +83,10 @@ def structural_diff(old_text: str, new_text: str) -> list[DiffChunk]:
 `src/llm.py`
 ```python
 def rank_and_explain(chunks: list[DiffChunk], role: str) -> list[Change]:
-    """role is "tenant" or "landlord" — passed into the Claude prompt to
+    """role is "tenant" or "landlord" — passed into the Gemini prompt to
     frame "who is affected". Returns Change objects sorted by rank
     descending (5 = most impactful, 1 = least). Reads the API key from
-    st.secrets["ANTHROPIC_API_KEY"]. Raises RuntimeError with a
+    st.secrets["GEMINI_API_KEY"]. Raises RuntimeError with a
     human-readable message on API failure."""
 ```
 
@@ -98,9 +99,11 @@ diff+LLM step. Catch and display `ValueError`/`RuntimeError` from
 `src/` as a user-facing `st.error`, never an uncaught traceback.
 
 ## API key setup
+- Get a free key from Google AI Studio (aistudio.google.com/apikey) —
+  no GCP project or billing account required for the free tier.
 - **Local dev**: put the key in `.streamlit/secrets.toml` (gitignored,
-  never committed) as `ANTHROPIC_API_KEY = "sk-..."`. Streamlit loads
-  this automatically; access it in code via `st.secrets["ANTHROPIC_API_KEY"]`.
+  never committed) as `GEMINI_API_KEY = "AIza..."`. Streamlit loads
+  this automatically; access it in code via `st.secrets["GEMINI_API_KEY"]`.
   Copy `.streamlit/secrets.toml.example` to `.streamlit/secrets.toml` and
   fill in the real key to get started.
 - **Public deploy (Streamlit Community Cloud)**: the key is re-entered
@@ -109,19 +112,23 @@ diff+LLM step. Catch and display `ValueError`/`RuntimeError` from
   key is set up twice: once locally in `.streamlit/secrets.toml`, once
   in the dashboard at deploy time.
 - `src/llm.py` should fail with a clear `st.error` message (not a raw
-  exception) if `ANTHROPIC_API_KEY` is missing from `st.secrets` when
+  exception) if `GEMINI_API_KEY` is missing from `st.secrets` when
   the diff is run — don't let it silently send unauthenticated requests.
+- Free tier is rate-limited (requests/minute and requests/day) — one
+  batched call per diff (not one per chunk) keeps a live demo well
+  within quota.
 
 ## Conventions
 - Role selection (tenant/landlord) happens before upload; it's passed
-  into every Claude prompt to frame "who is affected"
+  into every Gemini prompt to frame "who is affected"
 - Each detected change gets: plain-language summary, affected-role tag,
   severity rank (1-5)
 - No HTTP, no CORS, no session IDs — everything is in-process function
   calls within a single Streamlit run
 
 ## Not doing
-- No GCP/Vertex AI — Anthropic API only
+- No Vertex AI, no GCP project/billing — Gemini API free tier via
+  Google AI Studio only
 - No user accounts/auth — single-session demo tool
 - No database — `st.session_state` holds results for the active session
 - No DOCX support
@@ -129,5 +136,5 @@ diff+LLM step. Catch and display `ValueError`/`RuntimeError` from
 ## Running the demo
 - Local: `streamlit run app.py` (opens on http://localhost:8501)
 - Public: push to GitHub → connect the repo on share.streamlit.io →
-  add `ANTHROPIC_API_KEY` in the app's Secrets panel → deploy. No
+  add `GEMINI_API_KEY` in the app's Secrets panel → deploy. No
   tunnel, no separate hosting for frontend vs backend.
